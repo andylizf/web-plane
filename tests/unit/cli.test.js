@@ -107,26 +107,33 @@ test('unknown top-level commands fail and suggest the nearest real command', () 
   assert.equal(r.stdout, '');
 });
 
-test('the agent-browser proxy uses the runtime client instead of PATH or the package', () => {
+function agentBrowserProxyEnv() {
   const bin = join(home, 'old-agent-browser');
   const fake = join(bin, 'agent-browser');
   mkdirSync(bin, { recursive: true });
   writeFileSync(fake, '#!/bin/sh\nprintf "agent-browser 0.33.2\\n"\n');
   chmodSync(fake, 0o755);
-  const env = { PATH: `${bin}:${process.env.PATH}`, WEB_PLANE_RUNTIME_DIR: '' };
-  const runtimeHome = join(home, 'runtime-client-home');
-  mkdirSync(runtimeHome, { recursive: true });
+  return { PATH: `${bin}:${process.env.PATH}`, WEB_PLANE_RUNTIME_DIR: '' };
+}
 
-  // Without the patched runtime copy there is no silent fallback.
-  const missing = runCli(['agent-browser', '--version'], { home: runtimeHome, env });
+test('without the runtime client the agent-browser proxy refuses instead of falling back', () => {
+  const runtimeHome = join(home, 'missing-client-home');
+  mkdirSync(runtimeHome, { recursive: true });
+  const missing = runCli(['agent-browser', '--version'], { home: runtimeHome, env: agentBrowserProxyEnv() });
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /runtime agent-browser client is missing/);
+});
 
+// The runtime client is a copy of the package's macOS client; other platforms have none to copy.
+test('the agent-browser proxy uses the runtime client instead of PATH or the package', {
+  skip: process.platform !== 'darwin' && 'the runtime agent-browser client exists only on macOS',
+}, () => {
+  const runtimeHome = join(home, 'runtime-client-home');
   const client = join(runtimeHome, '.web-plane', 'agent-browser', 'agent-browser');
   mkdirSync(dirname(client), { recursive: true });
   copyFileSync(packagedAgentBrowserClient().path, client);
   chmodSync(client, 0o755);
-  const r = runCli(['agent-browser', '--version'], { home: runtimeHome, env });
+  const r = runCli(['agent-browser', '--version'], { home: runtimeHome, env: agentBrowserProxyEnv() });
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'agent-browser 0.34.0');
 });
