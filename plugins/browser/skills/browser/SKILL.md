@@ -226,6 +226,9 @@ web-plane lane <lane> errors
 web-plane lane <lane> netlog --failed
 ```
 This reports uncaught exceptions from detached work plus HTTP failures and CDP failure reasons.
+`errors` and `console` cover the lane's top page only: nothing web-plane runs enables the CDP
+Runtime domain inside out-of-process iframes or workers, because hCaptcha detects it there and
+fails the check.
 A detached observer writes append-only, metadata-only evidence under
 `~/.web-plane/logs/sessions/<profile>/`; it never stores headers or bodies. Page failures that
 appear after an input command are warned immediately.

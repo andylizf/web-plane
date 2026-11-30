@@ -39,7 +39,7 @@ test('a healthy install passes', () => {
   const r = doctorOn('healthy', {});
   assert.equal(r.code, 0, `doctor should pass on a healthy install:\n${r.all}`);
   assert.match(r.stdout, /✓ playwright patch/);
-  assert.match(r.stdout, /applied \(browserType\.js \+ crBrowser\.js \+ chromium\.js \+ crPage\.js \+ chromiumSwitches\.js \+ processLauncher\.js\)/);
+  assert.match(r.stdout, /applied \(browserType\.js \+ crBrowser\.js \+ chromium\.js \+ crPage\.js \+ frames\.js \+ page\.js \+ chromiumSwitches\.js \+ processLauncher\.js\)/);
   assert.match(r.stdout, /✓ runtime protocol/);
   assert.match(r.stdout, /✓ clone signature/);
   assert.match(r.stdout, /✓ suppression dylib/);
@@ -90,6 +90,27 @@ test('the runtime with parent-only browser-modal detection requires a rebuild', 
   assert.equal(r.code, 1);
   assert.match(r.stdout, new RegExp(`installed protocol 9 != package protocol ${RUNTIME_VERSION}`));
   assert.match(r.stdout, /fix: web-plane install/);
+});
+
+test('the runtime whose agent-browser enables Runtime in iframes requires a rebuild', () => {
+  const r = doctorOn('child-runtime', { runtimeVersion: '10' });
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, new RegExp(`installed protocol 10 != package protocol ${RUNTIME_VERSION}`));
+  assert.match(r.stdout, /fix: web-plane install/);
+});
+
+test('an agent-browser client that still enables Runtime is caught', () => {
+  // hCaptcha detects the Runtime domain from its iframe and fails the check.
+  const r = doctorOn('unpatched-agent-browser', { agentBrowser: 'unpatched' });
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /✗ agent-browser\s+runtime client still enables Runtime/);
+  assert.match(r.stdout, /fix: web-plane install/);
+});
+
+test('a missing runtime agent-browser client is caught without falling back', () => {
+  const r = doctorOn('missing-agent-browser', { agentBrowser: 'missing' });
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /✗ agent-browser\s+runtime client missing or broken/);
 });
 
 test('an unversioned legacy runtime is rejected', () => {

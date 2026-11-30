@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { MIN_AGENT_BROWSER } from '../../lib/config.js';
 import {
   activeTargetId,
+  driverVerdict,
   isCdpVersionPayload,
-  parseAgentBrowserPageErrors,
 } from '../../lib/cdp.js';
 import { runCli } from '../helpers/cli.js';
 import { makeTmpDir, removeTmpDir } from '../helpers/tmpdir.js';
@@ -40,26 +40,23 @@ test('CDP health rejects an HTTP success carrying HTML or unrelated JSON', () =>
   );
 });
 
-test('reads the persistent page-error buffer from agent-browser JSON', () => {
-  const errors = parseAgentBrowserPageErrors(JSON.stringify({
-    success: true,
-    data: {
-      errors: [
-        { text: 'Error: detached rejection', url: null, line: 0, column: 12 },
-        { text: 'Error: delayed throw', url: 'about:blank', line: 1, column: 2 },
-      ],
-    },
-  }));
-
-  assert.deepEqual(errors, [
-    { text: 'Error: detached rejection', url: null, line: 0, column: 12 },
-    { text: 'Error: delayed throw', url: 'about:blank', line: 1, column: 2 },
-  ]);
-  assert.deepEqual(
-    parseAgentBrowserPageErrors(JSON.stringify({ success: true, data: { errors: [] } })),
-    []
-  );
-  assert.throws(() => parseAgentBrowserPageErrors('{"success":true}'), /no structured/);
+test("lane console and errors run only when agent-browser's policy lets the action run", () => {
+  const ran = driverVerdict({ status: 0, stdout: '{"success":true,"data":{"messages":[]}}' });
+  assert.deepEqual(ran, { ran: true, status: 0 });
+  const denied = driverVerdict({
+    status: 1,
+    stdout: JSON.stringify({ success: false, data: null, error: "Action 'console' denied by policy" }),
+  });
+  assert.equal(denied.ran, false);
+  assert.equal(denied.status, 1);
+  assert.match(denied.message, /denied by policy/);
+  const confirm = driverVerdict({
+    status: 0,
+    stdout: JSON.stringify({ success: true, data: { confirmation_required: true, confirmation_id: 'r1', action: 'errors' } }),
+  });
+  assert.equal(confirm.ran, false);
+  assert.match(confirm.message, /requires confirmation \(id r1\)/);
+  assert.equal(driverVerdict({ status: 1, stdout: '' }).ran, false);
 });
 
 test('a lane without a web-plane mapping cannot launch an unrelated browser', () => {

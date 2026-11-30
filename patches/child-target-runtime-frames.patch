@@ -1,0 +1,13 @@
+--- node_modules/playwright-core/lib/server/frames.js
++++ node_modules/playwright-core/lib/server/frames.js
+@@ -579,6 +579,10 @@
+     return this._page.delegate.getFrameElement(this);
+   }
+   _context(world) {
++    // web-plane: an out-of-process iframe announces its main world only after
++    // Runtime is enabled in it, which happens on this first request.
++    if (world === "main" && !this._contextData.get(world).context)
++      this._page.delegate.ensureMainWorld?.(this);
+     return this._contextData.get(world).contextPromise.then((contextOrDestroyedReason) => {
+       if (contextOrDestroyedReason instanceof js.ExecutionContext)
+         return contextOrDestroyedReason;

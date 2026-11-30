@@ -27,7 +27,9 @@ Playwright patch and dylib.
 `web-plane install` requires all web-plane browser sessions to be closed. It
 rebuilds the small generated runtime from the checked-in lockfile every time,
 then writes `~/.web-plane/runtime-version`. It leaves profiles and configuration
-alone. Follow an upgrade with `web-plane doctor`.
+alone. Follow an upgrade with `web-plane doctor`. Close all web-plane sessions
+before replacing the global package, not only before `install`: a package that
+bumps `RUNTIME_VERSION` cannot drive lanes on the old runtime.
 
 For an exact production revision:
 
@@ -66,8 +68,9 @@ or launch behavior.
 
 ## Runtime invariant
 
-The Node launcher, the two Playwright patches, and the two native sources
-compiled into `window_suppress.dylib` (`window_suppress.m` and
+The Node launcher, the Playwright patches, the agent-browser client that
+`install` copies into the runtime without `Runtime.enable`, and the two native
+sources compiled into `window_suppress.dylib` (`window_suppress.m` and
 `panel_control.m`) speak one state protocol. `RUNTIME_VERSION` in
 `lib/config.js` names that protocol. Bump it whenever a change requires those
 pieces to be deployed together, and add a doctor test proving the previous
@@ -76,3 +79,20 @@ protocol is rejected.
 Do not patch `~/.web-plane/playwright-cli` by hand. Change the checked-in patch,
 run the tests, install a package copy, and let `web-plane install` rebuild the
 runtime from pristine locked dependencies.
+
+## No Runtime domain in iframes or workers
+
+Nothing web-plane runs may enable the CDP Runtime domain in an out-of-process
+iframe or a worker unless the caller explicitly evaluates in that frame or
+worker (a Playwright `evaluate` through `run-code`, `lane eval --all-frames`):
+hCaptcha's `hsw.js` detects it from its iframe and the check fails. Playwright is patched (`child-target-runtime-*.patch`: utility
+worlds come from `Page.createIsolatedWorld`, and an iframe's main world or a
+worker enables Runtime only when something evaluates in it), the
+agent-browser client is rewritten at install (`withoutRuntimeEnable` in
+`lib/agent-browser.js`), the lane monitor enables it on the lane's top page
+only, and per-command DOM probes use an isolated world.
+Bumping agent-browser means re-checking that its client still uses Runtime
+only for console and exception buffers before updating
+`AGENT_BROWSER_CLIENT_SHA256`. Run
+`tests/integration/child-target-runtime.test.js`, which asks a cross-site frame
+whether any client has Runtime enabled, after touching any of these.

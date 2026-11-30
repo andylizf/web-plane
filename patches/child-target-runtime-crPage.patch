@@ -1,0 +1,106 @@
+--- node_modules/playwright-core/lib/server/chromium/crPage.js
++++ node_modules/playwright-core/lib/server/chromium/crPage.js
+@@ -104,6 +104,14 @@
+       });
+     }));
+   }
++  // web-plane: Frame._context("main") calls this before waiting for a main
++  // world that an out-of-process iframe without Runtime never announces.
++  ensureMainWorld(frame) {
++    try {
++      this._sessionForFrame(frame)._enableRuntime();
++    } catch {
++    }
++  }
+   _sessionForFrame(frame) {
+     while (!this._sessions.has(frame._id)) {
+       const parent = frame.parentFrame();
+@@ -364,6 +372,7 @@
+     if (this._isMainFrame() && hasUIWindow && !this._page.isStorageStatePage)
+       videoOptions = this._crPage._page.screencast.launchAutomaticVideoRecorder();
+     let lifecycleEventsEnabled;
++    this._runtimeEnabled = this._isMainFrame() || process.env.WEB_PLANE_CHILD_TARGET_RUNTIME === "1";
+     if (!this._isMainFrame())
+       this._addRendererListeners();
+     this._addBrowserListeners();
+@@ -380,13 +389,8 @@
+         for (const event of attachedToTargetEvents)
+           this._onAttachedToTarget(event);
+         const localFrames = this._isMainFrame() ? this._page.frames() : [this._page.frameManager.frame(this._targetId)];
+-        for (const frame of localFrames) {
+-          this._client._sendMayFail("Page.createIsolatedWorld", {
+-            frameId: frame._id,
+-            grantUniveralAccess: true,
+-            worldName: this._crPage.utilityWorldName
+-          });
+-        }
++        for (const frame of localFrames)
++          this._createUtilityWorld(frame._id);
+         const isInitialEmptyPage = this._isMainFrame() && this._page.mainFrame().url() === ":";
+         if (isInitialEmptyPage) {
+           lifecycleEventsEnabled.catch((e) => {
+@@ -400,7 +404,14 @@
+       }),
+       this._client.send("Log.enable", {}),
+       lifecycleEventsEnabled = this._client.send("Page.setLifecycleEventsEnabled", { enabled: true }),
+-      this._client.send("Runtime.enable", {}),
++      // web-plane: while any client has Runtime enabled in a target, V8 formats
++      // every console argument there, and hCaptcha's hsw.js detects that from
++      // its cross-origin iframe. Out-of-process iframes therefore start without
++      // it: their utility world comes from Page.createIsolatedWorld instead
++      // (_createUtilityWorld), and the main world enables Runtime only when
++      // something asks for it (ensureMainWorld).
++      // WEB_PLANE_CHILD_TARGET_RUNTIME=1 restores upstream behaviour.
++      this._runtimeEnabled ? this._client.send("Runtime.enable", {}) : Promise.resolve(),
+       this._client.send("Page.addScriptToEvaluateOnNewDocument", {
+         source: "",
+         worldName: this._crPage.utilityWorldName
+@@ -511,6 +522,34 @@
+     this._page.frameManager.frameCommittedNewDocumentNavigation(framePayload.id, framePayload.url + (framePayload.urlFragment || ""), framePayload.name || "", framePayload.loaderId, initial);
+     if (!initial)
+       this._firstNonInitialNavigationCommittedFulfill();
++    // web-plane: without Runtime no event says the old document's worlds are
++    // gone, so replace the utility world here.
++    if (!initial && !this._runtimeEnabled)
++      this._createUtilityWorld(framePayload.id);
++  }
++  _createUtilityWorld(frameId) {
++    const created = this._client._sendMayFail("Page.createIsolatedWorld", {
++      frameId,
++      grantUniveralAccess: true,
++      worldName: this._crPage.utilityWorldName
++    });
++    if (this._runtimeEnabled)
++      return;
++    created.then((result) => {
++      if (!result || this._runtimeEnabled)
++        return;
++      for (const [contextId, context] of this._contextIdToContext) {
++        if (context.frame._id === frameId)
++          this._onExecutionContextDestroyed(contextId);
++      }
++      this._onExecutionContextCreated({ id: result.executionContextId, name: this._crPage.utilityWorldName, auxData: { frameId, isDefault: false } });
++    });
++  }
++  _enableRuntime() {
++    if (this._runtimeEnabled)
++      return;
++    this._runtimeEnabled = true;
++    this._client._sendMayFail("Runtime.enable");
+   }
+   _onFrameRequestedNavigation(payload) {
+     if (this._eventBelongsToStaleFrame(payload.frameId))
+@@ -601,7 +640,12 @@
+       session.on("Inspector.workerScriptLoaded", () => worker.workerScriptLoaded());
+     else
+       worker.workerScriptLoaded();
+-    session._sendMayFail("Runtime.enable");
++    // web-plane: workers enable Runtime only when something evaluates in them
++    // (see FrameSession._initialize for why).
++    if (process.env.WEB_PLANE_CHILD_TARGET_RUNTIME === "1")
++      session._sendMayFail("Runtime.enable");
++    else
++      worker.ensureRuntime = () => session._sendMayFail("Runtime.enable");
+     this._crPage._networkManager.addSession(session, this._page.frameManager.frame(this._targetId) ?? void 0).catch(() => {
+     });
+     session._sendMayFail("Runtime.runIfWaitingForDebugger");

@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import {
+  AGENT_BROWSER_CLIENT_SHA256,
+  AGENT_BROWSER_ENTRY,
   agentBrowserSidecarPaths,
+  clientEnablesRuntime,
   normalizeSpawnTimeout,
   runAgentBrowser,
+  withoutRuntimeEnable,
 } from '../../lib/agent-browser.js';
 import { makeTmpDir, removeTmpDir } from '../helpers/tmpdir.js';
 
@@ -67,5 +72,26 @@ test("the caller's proxy never reaches the driver", () => {
       else process.env[name] = value;
     }
     removeTmpDir(dir);
+  }
+});
+
+test('the runtime client has its one Runtime.enable replaced, byte for byte', () => {
+  const client = Buffer.from('xxPage.enableRuntime.enableNetwork.enableyy');
+  const patched = withoutRuntimeEnable(client);
+  assert.equal(patched.toString(), 'xxPage.enableNetwork.enableNetwork.enableyy');
+  assert.equal(patched.length, client.length);
+  assert.equal(client.toString(), 'xxPage.enableRuntime.enableNetwork.enableyy', 'input left untouched');
+  assert.equal(clientEnablesRuntime(client), true);
+  assert.equal(clientEnablesRuntime(patched), false);
+  assert.throws(() => withoutRuntimeEnable(Buffer.from('none here')), /found 0/);
+  assert.throws(() => withoutRuntimeEnable(Buffer.from('Runtime.enable Runtime.enable')), /found 2/);
+});
+
+test('every pinned macOS client is present and patches cleanly', () => {
+  // A bumped agent-browser fails here before an install can patch it blind.
+  for (const [name, sha256] of Object.entries(AGENT_BROWSER_CLIENT_SHA256)) {
+    const body = readFileSync(join(dirname(AGENT_BROWSER_ENTRY), name));
+    assert.equal(createHash('sha256').update(body).digest('hex'), sha256, name);
+    assert.equal(clientEnablesRuntime(withoutRuntimeEnable(body)), false, name);
   }
 });

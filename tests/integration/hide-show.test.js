@@ -59,10 +59,13 @@ before(async () => {
   await requireLiveDisplay(probeBin);
   paths = buildRuntime(home);
   writeFileSync(join(paths.runtime, 'runtime-version'), `${RUNTIME_VERSION}\n`);
-  for (const { file, marker } of PATCH_MARKERS) {
+  // One file can carry several patches' markers (crPage.js does), so collect
+  // them per file instead of letting each write replace the last.
+  const markersByFile = Map.groupBy(PATCH_MARKERS, ({ file }) => file);
+  for (const [file, entries] of markersByFile) {
     const patched = join(paths.runtime, 'playwright-cli', file);
     mkdirSync(dirname(patched), { recursive: true });
-    writeFileSync(patched, `// ${marker}\n`);
+    writeFileSync(patched, entries.map(({ marker }) => `// ${marker}\n`).join(''));
   }
   browser = await launchClone({ paths, session: SESSION });
 });

@@ -15,7 +15,9 @@ const {
   parseNetlogArgs,
   readLaneEvents,
   readLaneEventsAfter,
+  runLaneBuffer,
   setLaneEventCursor,
+  startLaneBufferViews,
 } = await import(`../../lib/lane-events.js?test=${Date.now()}`);
 
 test.after(() => rmSync(runtime, { recursive: true, force: true }));
@@ -95,4 +97,45 @@ test('successful input commands warn about new page and request failures only', 
   assert.match(warnings.join('\n'), /save failed/);
   assert.match(warnings.join('\n'), /uncaught/);
   assert.match(warnings.join('\n'), /net::ERR_FAILED/);
+});
+
+test('lane console and errors read the monitor log, each from its own cursor', () => {
+  appendLaneEvent('work', 'lane-buf', { type: 'console', level: 'warning', text: 'slow' });
+  appendLaneEvent('work', 'lane-buf', { type: 'page-error', text: 'Error: detached', url: null, line: 0, column: 3 });
+  appendLaneEvent('work', 'lane-buf', { type: 'request-failed', method: 'GET', url: 'https://x.test' });
+
+  assert.deepEqual(runLaneBuffer('work', 'lane-buf', ['console']), { status: 0, output: '[warning] slow' });
+  assert.deepEqual(runLaneBuffer('work', 'lane-buf', ['errors']), { status: 0, output: '✗ Error: detached' });
+  const json = JSON.parse(runLaneBuffer('work', 'lane-buf', ['errors', '--json']).output);
+  assert.equal(json.success, true);
+  assert.deepEqual(json.data.errors.map((error) => error.text), ['Error: detached']);
+
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['errors', '--clear']).status, 0);
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['errors']).output, 'No page errors.');
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['console']).output, '[warning] slow');
+  assert.match(
+    formatNetlog(readLaneEventsAfter('work', 'lane-buf', 0), { failed: true }),
+    /GET https:\/\/x\.test/
+  );
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['console', '--bogus']).status, 2);
+});
+
+test('lane console and errors refuse to vouch for a page nobody was watching', () => {
+  appendLaneEvent('work', 'lane-dead', { type: 'page-error', text: 'Error: unseen' });
+  const dead = runLaneBuffer('work', 'lane-dead', ['errors'], { monitorAlive: false });
+  assert.equal(dead.status, 1);
+  assert.match(dead.output, /monitor .* is not running/);
+  assert.equal(JSON.parse(runLaneBuffer('work', 'lane-dead', ['errors', '--json'], { monitorAlive: false }).output).success, false);
+  const cleared = JSON.parse(runLaneBuffer('work', 'lane-dead', ['errors', '--clear', '--json']).output);
+  assert.equal(cleared.data.cleared, true);
+});
+
+test('a lane name reused on the same profile starts with empty console and errors', () => {
+  appendLaneEvent('work', 'lane-reused', { type: 'page-error', text: 'Error: previous tab' });
+  appendLaneEvent('work', 'lane-reused', { type: 'console', level: 'log', text: 'previous tab' });
+  startLaneBufferViews('work', 'lane-reused');
+  assert.equal(runLaneBuffer('work', 'lane-reused', ['errors']).output, 'No page errors.');
+  assert.equal(runLaneBuffer('work', 'lane-reused', ['console']).output, 'No console messages.');
+  appendLaneEvent('work', 'lane-reused', { type: 'page-error', text: 'Error: this tab' });
+  assert.equal(runLaneBuffer('work', 'lane-reused', ['errors']).output, '✗ Error: this tab');
 });

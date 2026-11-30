@@ -1,7 +1,8 @@
 import { execFileSync, execSync } from 'child_process';
-import { mkdirSync, writeFileSync, rmSync, cpSync } from 'fs';
-import { join } from 'path';
+import { mkdirSync, readFileSync, writeFileSync, rmSync, cpSync } from 'fs';
+import { dirname, join } from 'path';
 import { PATCH_MARKERS, RUNTIME_VERSION } from '../../lib/config.js';
+import { packagedAgentBrowserClient, withoutRuntimeEnable } from '../../lib/agent-browser.js';
 
 /**
  * A fake `~/.web-plane` with every layer of the stealth kernel present — and a
@@ -17,7 +18,7 @@ const MARKERS = {
   browserType: PATCH_MARKERS.find(({ file }) => file.endsWith('/browserType.js'))?.marker,
   crBrowser: PATCH_MARKERS.find(({ file }) => file.endsWith('/crBrowser.js'))?.marker,
   chromium: PATCH_MARKERS.find(({ file }) => file.endsWith('/chromium.js'))?.marker,
-  crPage: PATCH_MARKERS.find(({ file }) => file.endsWith('/crPage.js'))?.marker,
+  crPage: PATCH_MARKERS.filter(({ file }) => file.endsWith('/crPage.js')).map(({ marker }) => marker).join('\n// '),
   chromiumSwitches: PATCH_MARKERS.find(({ file }) => file.endsWith('/chromiumSwitches.js'))?.marker,
   processLauncher: PATCH_MARKERS.find(({ file }) => file.endsWith('/processLauncher.js'))?.marker,
 };
@@ -41,7 +42,7 @@ export function systemChromeVersion() {
  * @param {boolean|'legacy'} opts.browserTypePatch  which DYLD-injection marker to write
  * @param {boolean} opts.crBrowserFile     create the second patched file at all
  * @param {boolean} opts.chromiumFile      create the native-session restore patch marker
- * @param {boolean} opts.crPageFile        create the focus-emulation patch marker
+ * @param {boolean} opts.crPageFile        create the focus-emulation and child-target Runtime patch markers
  * @param {boolean} opts.chromiumSwitchesFile create the Memory Saver launch-flag patch marker
  * @param {boolean} opts.processLauncherFile create the single-graceful-close patch marker
  * @param {'adhoc'|'signed'|'missing'} opts.clone  how the cloned Chrome is signed
@@ -49,6 +50,7 @@ export function systemChromeVersion() {
  * @param {string|null} opts.cloneVersion  null = match system Chrome
  * @param {string|null} opts.runtimeVersion null = omit the version file
  * @param {boolean} opts.profileSplit create a legacy Default + Profile 1 user-data-dir
+ * @param {'patched'|'unpatched'|'missing'} opts.agentBrowser the runtime agent-browser client
  */
 export function makeRuntime(home, opts = {}) {
   const {
@@ -63,6 +65,7 @@ export function makeRuntime(home, opts = {}) {
     cloneVersion = null,
     runtimeVersion = RUNTIME_VERSION,
     profileSplit = false,
+    agentBrowser = 'patched',
   } = opts;
 
   const runtime = join(home, '.web-plane');
@@ -118,6 +121,14 @@ export function makeRuntime(home, opts = {}) {
       `// ${MARKERS.chromiumSwitches}\nmodule.exports = {};\n`
     );
   }
+  // Files no breakage option names get their markers unconditionally.
+  const named = ['browserType.js', 'crBrowser.js', 'chromium.js', 'crPage.js', 'chromiumSwitches.js', 'processLauncher.js'];
+  for (const { file, marker } of PATCH_MARKERS) {
+    if (named.some((name) => file.endsWith(`/${name}`))) continue;
+    const path = join(runtime, 'playwright-cli', file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `// ${marker}\nmodule.exports = {};\n`);
+  }
   if (processLauncherFile) {
     mkdirSync(join(pwServer, 'utils'), { recursive: true });
     writeFileSync(
@@ -166,6 +177,14 @@ export function makeRuntime(home, opts = {}) {
   }
   else rmSync(join(runtime, 'window_suppress.dylib'), { force: true });
   if (runtimeVersion !== null) writeFileSync(join(runtime, 'runtime-version'), `${runtimeVersion}\n`);
+
+  if (agentBrowser !== 'missing') {
+    const client = join(runtime, 'agent-browser', 'agent-browser');
+    mkdirSync(join(runtime, 'agent-browser'), { recursive: true });
+    const body = readFileSync(packagedAgentBrowserClient().path);
+    writeFileSync(client, agentBrowser === 'patched' ? withoutRuntimeEnable(body) : body, { mode: 0o755 });
+    execFileSync('codesign', ['--force', '--sign', '-', client], { stdio: 'ignore' });
+  }
 
   return runtime;
 }

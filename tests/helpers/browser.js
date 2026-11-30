@@ -50,6 +50,11 @@ export function buildRuntime(home) {
     { stdio: 'inherit' }
   );
 
+  execFileSync(process.execPath, [
+    join(REPO_ROOT, 'tests', 'helpers', 'write-agent-browser-client.mjs'),
+    join(runtime, 'agent-browser', 'agent-browser'),
+  ], { stdio: 'inherit' });
+
   return { runtime, runDir, chromeApp, chromeBin, dylib, profilesDir: join(runtime, 'profiles') };
 }
 
