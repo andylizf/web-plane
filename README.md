@@ -55,6 +55,15 @@ agent-browser 0.34.0 is a pinned npm dependency of web-plane; it is installed by
 the first command and checked by `doctor`. Do not install another copy and do
 not run `agent-browser install`: web-plane already provides Chrome over CDP.
 
+`install` also copies agent-browser's native client into the runtime with its
+one `Runtime.enable` call replaced, and a checked-in Playwright patch keeps
+Playwright's Runtime domain out of iframes and workers. While any CDP client
+has Runtime enabled in a frame, V8 formats every console argument there, and
+hCaptcha's `hsw.js` detects that from its cross-origin iframe: the invisible
+check then never yields a token and sites such as Lever reject the submission
+with HTTP 400. The client copy is pinned by hash, so a different agent-browser
+fails the install instead of being patched blind.
+
 Requires: macOS, Google Chrome, Node.js >= 24, Xcode Command Line Tools.
 
 ### Screen Time will break this, silently
@@ -341,9 +350,12 @@ content absent from the accessibility tree. Screenshot also when an action you
 expected to advance the flow reports success and the flow does not advance:
 form validation appears as styling, which no text read exposes.
 
-`web-plane lane <lane> errors` reads uncaught exceptions retained by the lane's
-persistent driver, including rejected promises and timer callbacks that failed
-after an earlier `eval` had already returned successfully.
+`web-plane lane <lane> errors` reads uncaught exceptions from the lane's page,
+including rejected promises and timer callbacks that failed after an earlier
+`eval` had already returned successfully; `console` reads its console messages.
+Both come from the lane's observer below, which records the top page's
+execution contexts only, so output from out-of-process iframes and workers is
+not shown.
 
 Each attached lane also has a detached CDP observer. `web-plane lane <lane>
 netlog --failed` shows HTTP failures and `Network.loadingFailed.errorText`;
@@ -453,6 +465,7 @@ hardcoding. See [`SKILL.md`](SKILL.md) for the full agent-facing guide, and
 web-plane CLI (Node.js)
     │
     ├── install     → APFS clone Chrome + re-sign + compile DYLD hook + patch playwright-cli
+    │                 + agent-browser client without Runtime.enable
     │
     ├── open <url>  → playwright-cli with DYLD injection + real Chrome
     │
@@ -471,6 +484,7 @@ Runtime files live in `~/.web-plane/`:
 ~/.web-plane/
 ├── Chrome.app/                  APFS clone (re-signed for DYLD)
 ├── playwright-cli/              Locked, freshly patched local install
+├── agent-browser/agent-browser  Pinned driver client without Runtime.enable
 ├── window_suppress.dylib        DYLD hook for zero-flash launch
 ├── runtime-version              Shared JS/patch/dylib protocol version
 ├── profiles/<session>/          Persistent browser profiles

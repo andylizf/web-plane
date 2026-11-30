@@ -1,8 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { packagedAgentBrowserClient } from '../../lib/agent-browser.js';
 import { makeTmpDir, removeTmpDir, REPO_ROOT } from '../helpers/tmpdir.js';
 import { runCli } from '../helpers/cli.js';
 
@@ -106,18 +107,27 @@ test('unknown top-level commands fail and suggest the nearest real command', () 
   assert.equal(r.stdout, '');
 });
 
-test('the agent-browser proxy uses the packaged dependency instead of PATH', () => {
+test('the agent-browser proxy uses the runtime client instead of PATH or the package', () => {
   const bin = join(home, 'old-agent-browser');
   const fake = join(bin, 'agent-browser');
   mkdirSync(bin, { recursive: true });
   writeFileSync(fake, '#!/bin/sh\nprintf "agent-browser 0.33.2\\n"\n');
   chmodSync(fake, 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH}`, WEB_PLANE_RUNTIME_DIR: '' };
+  const runtimeHome = join(home, 'runtime-client-home');
+  mkdirSync(runtimeHome, { recursive: true });
 
-  const r = runCli(['agent-browser', '--version'], {
-    home,
-    env: { PATH: `${bin}:${process.env.PATH}` },
-  });
-  assert.equal(r.code, 0);
+  // Without the patched runtime copy there is no silent fallback.
+  const missing = runCli(['agent-browser', '--version'], { home: runtimeHome, env });
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /runtime agent-browser client is missing/);
+
+  const client = join(runtimeHome, '.web-plane', 'agent-browser', 'agent-browser');
+  mkdirSync(dirname(client), { recursive: true });
+  copyFileSync(packagedAgentBrowserClient().path, client);
+  chmodSync(client, 0o755);
+  const r = runCli(['agent-browser', '--version'], { home: runtimeHome, env });
+  assert.equal(r.code, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'agent-browser 0.34.0');
 });
 

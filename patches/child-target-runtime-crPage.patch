@@ -1,0 +1,27 @@
+--- node_modules/playwright-core/lib/server/chromium/crPage.js
++++ node_modules/playwright-core/lib/server/chromium/crPage.js
+@@ -400,7 +400,12 @@
+       }),
+       this._client.send("Log.enable", {}),
+       lifecycleEventsEnabled = this._client.send("Page.setLifecycleEventsEnabled", { enabled: true }),
+-      this._client.send("Runtime.enable", {}),
++      // web-plane: an enabled Runtime domain makes V8 serialize every console
++      // argument, and anti-bot scripts (hCaptcha's hsw.js) detect that from a
++      // cross-origin iframe. Only the main frame keeps it; out-of-process
++      // iframes get no Runtime domain, so Playwright cannot evaluate in them.
++      // WEB_PLANE_CHILD_TARGET_RUNTIME=1 restores upstream behaviour.
++      this._isMainFrame() || process.env.WEB_PLANE_CHILD_TARGET_RUNTIME === "1" ? this._client.send("Runtime.enable", {}) : Promise.resolve(),
+       this._client.send("Page.addScriptToEvaluateOnNewDocument", {
+         source: "",
+         worldName: this._crPage.utilityWorldName
+@@ -605,7 +610,9 @@
+       session.on("Inspector.workerScriptLoaded", () => worker.workerScriptLoaded());
+     else
+       worker.workerScriptLoaded();
+-    session._sendMayFail("Runtime.enable");
++    // web-plane: workers get no Runtime domain either (see FrameSession._initialize).
++    if (process.env.WEB_PLANE_CHILD_TARGET_RUNTIME === "1")
++      session._sendMayFail("Runtime.enable");
+     this._crPage._networkManager.addSession(session, this._page.frameManager.frame(this._targetId) ?? void 0).catch(() => {
+     });
+     session._sendMayFail("Runtime.runIfWaitingForDebugger");

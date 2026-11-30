@@ -15,6 +15,7 @@ const {
   parseNetlogArgs,
   readLaneEvents,
   readLaneEventsAfter,
+  runLaneBuffer,
   setLaneEventCursor,
 } = await import(`../../lib/lane-events.js?test=${Date.now()}`);
 
@@ -95,4 +96,25 @@ test('successful input commands warn about new page and request failures only', 
   assert.match(warnings.join('\n'), /save failed/);
   assert.match(warnings.join('\n'), /uncaught/);
   assert.match(warnings.join('\n'), /net::ERR_FAILED/);
+});
+
+test('lane console and errors read the monitor log, each from its own cursor', () => {
+  appendLaneEvent('work', 'lane-buf', { type: 'console', level: 'warning', text: 'slow' });
+  appendLaneEvent('work', 'lane-buf', { type: 'page-error', text: 'Error: detached', url: null, line: 0, column: 3 });
+  appendLaneEvent('work', 'lane-buf', { type: 'request-failed', method: 'GET', url: 'https://x.test' });
+
+  assert.deepEqual(runLaneBuffer('work', 'lane-buf', ['console']), { status: 0, output: '[warning] slow' });
+  assert.deepEqual(runLaneBuffer('work', 'lane-buf', ['errors']), { status: 0, output: '✗ Error: detached' });
+  const json = JSON.parse(runLaneBuffer('work', 'lane-buf', ['errors', '--json']).output);
+  assert.equal(json.success, true);
+  assert.deepEqual(json.data.errors.map((error) => error.text), ['Error: detached']);
+
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['errors', '--clear']).status, 0);
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['errors']).output, 'No page errors.');
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['console']).output, '[warning] slow');
+  assert.match(
+    formatNetlog(readLaneEventsAfter('work', 'lane-buf', 0), { failed: true }),
+    /GET https:\/\/x\.test/
+  );
+  assert.equal(runLaneBuffer('work', 'lane-buf', ['console', '--bogus']).status, 2);
 });

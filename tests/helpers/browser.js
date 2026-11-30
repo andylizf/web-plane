@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, rmSync } from 'fs';
 import { createServer } from 'net';
 import { join } from 'path';
+import { writePatchedAgentBrowserClient } from '../../lib/agent-browser.js';
 import { REPO_ROOT } from './tmpdir.js';
 
 /**
@@ -49,6 +50,8 @@ export function buildRuntime(home) {
       `"${join(REPO_ROOT, 'native', 'panel_control.m')}"`,
     { stdio: 'inherit' }
   );
+
+  writePatchedAgentBrowserClient(join(runtime, 'agent-browser', 'agent-browser'));
 
   return { runtime, runDir, chromeApp, chromeBin, dylib, profilesDir: join(runtime, 'profiles') };
 }

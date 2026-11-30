@@ -6,7 +6,6 @@ import { MIN_AGENT_BROWSER } from '../../lib/config.js';
 import {
   activeTargetId,
   isCdpVersionPayload,
-  parseAgentBrowserPageErrors,
 } from '../../lib/cdp.js';
 import { runCli } from '../helpers/cli.js';
 import { makeTmpDir, removeTmpDir } from '../helpers/tmpdir.js';
@@ -38,28 +37,6 @@ test('CDP health rejects an HTTP success carrying HTML or unrelated JSON', () =>
     isCdpVersionPayload({ webSocketDebuggerUrl: 'ws://127.0.0.1:49152/devtools/browser/id' }),
     true
   );
-});
-
-test('reads the persistent page-error buffer from agent-browser JSON', () => {
-  const errors = parseAgentBrowserPageErrors(JSON.stringify({
-    success: true,
-    data: {
-      errors: [
-        { text: 'Error: detached rejection', url: null, line: 0, column: 12 },
-        { text: 'Error: delayed throw', url: 'about:blank', line: 1, column: 2 },
-      ],
-    },
-  }));
-
-  assert.deepEqual(errors, [
-    { text: 'Error: detached rejection', url: null, line: 0, column: 12 },
-    { text: 'Error: delayed throw', url: 'about:blank', line: 1, column: 2 },
-  ]);
-  assert.deepEqual(
-    parseAgentBrowserPageErrors(JSON.stringify({ success: true, data: { errors: [] } })),
-    []
-  );
-  assert.throws(() => parseAgentBrowserPageErrors('{"success":true}'), /no structured/);
 });
 
 test('a lane without a web-plane mapping cannot launch an unrelated browser', () => {
