@@ -132,6 +132,17 @@ test('no web-plane client enables Runtime in a cross-site iframe', async () => {
     assert.equal(result.code, 0, `${args.join(' ')}:\n${result.all}`);
   }
 
+  // Playwright's own snapshot walks into the visible cross-site frame through
+  // a utility world created without Runtime, instead of waiting for one.
+  const started = Date.now();
+  const snapshot = cli([`-s=${session}`, 'snapshot'], { timeout: 30_000 });
+  assert.equal(snapshot.code, 0, snapshot.all);
+  assert.doesNotMatch(snapshot.all, /timed out/i);
+  assert.ok(Date.now() - started < 10_000, `proxied snapshot took ${Date.now() - started}ms`);
+  const file = snapshot.stdout.match(/\[Snapshot\]\(([^)]+\.yml)\)/)?.[1];
+  assert.ok(file, snapshot.stdout);
+  assert.match(readFileSync(join(process.cwd(), file), 'utf8'), /iframe \[ref=[^\]]+\]:\n\s+- main \[ref=[^\]]+\]: child frame/);
+
   assert.equal(await probeChild(state.port), 0, 'a client has Runtime enabled in the child frame');
   // The probe is not blind: with Runtime enabled on our own connection it fires.
   assert.ok(await probeChild(state.port, { enableFirst: true }) >= 1, 'the probe cannot see an enabled Runtime');

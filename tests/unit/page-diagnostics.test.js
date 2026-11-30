@@ -47,6 +47,28 @@ test('the deepest focused frame wins and body focus stays explicit', () => {
   assert.equal(pickFocusedTarget([]), null);
 });
 
+test('a focused top-page input beats a deeper unfocused child body', () => {
+  const picked = pickFocusedTarget([
+    { frameId: 'top', depth: 0, focus: { active: true, documentFocused: true, tag: 'input', name: 'q' } },
+    { frameId: 'child', depth: 1, focus: { active: true, documentFocused: false, tag: 'body' } },
+  ]);
+  assert.equal(picked.frameId, 'top');
+
+  // Focus inside the child: both documents report hasFocus, the child holds the element.
+  const inChild = pickFocusedTarget([
+    { frameId: 'top', depth: 0, focus: { active: true, documentFocused: true, tag: 'iframe' } },
+    { frameId: 'child', depth: 1, focus: { active: true, documentFocused: true, tag: 'input' } },
+  ]);
+  assert.equal(inChild.frameId, 'child');
+
+  // A hidden window can report hasFocus false everywhere; the element still decides.
+  const unfocusedWindow = pickFocusedTarget([
+    { frameId: 'top', depth: 0, focus: { active: true, documentFocused: false, tag: 'textarea' } },
+    { frameId: 'child', depth: 1, focus: { active: true, documentFocused: false, tag: 'body' } },
+  ]);
+  assert.equal(unfocusedWindow.frameId, 'top');
+});
+
 test('frame eval output retains each frame result and each frame error', () => {
   const output = JSON.parse(formatFrameEvalResults([
     { frameId: 'top', url: 'https://app.test', value: 3 },

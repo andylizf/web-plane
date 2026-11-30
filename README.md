@@ -48,7 +48,10 @@ workflow.
 checked-in patches, compiles the native tools, and records their shared runtime
 protocol under `~/.web-plane/`. It requires web-plane sessions to be closed but
 does not touch profiles or login state. Re-run it after upgrading the package or
-when `doctor` reports an old Chrome clone. A background Chrome update that only
+when `doctor` reports an old Chrome clone. Close every web-plane session
+(`web-plane -s=<name> close`) before replacing the package: a new package can
+need a runtime protocol the old runtime lacks, and its lane commands refuse to
+run until `install` has rebuilt it, which in turn refuses while Chrome is open. A background Chrome update that only
 changes the clone's signature is healed automatically on the next launch.
 
 agent-browser 0.34.0 is a pinned npm dependency of web-plane; it is installed by
@@ -355,7 +358,10 @@ including rejected promises and timer callbacks that failed after an earlier
 `eval` had already returned successfully; `console` reads its console messages.
 Both come from the lane's observer below, which records the top page's
 execution contexts only, so output from out-of-process iframes and workers is
-not shown.
+not shown. agent-browser's action policy still decides whether a lane may run
+them. A manual `web-plane agent-browser … console` or `errors` reads the
+driver's own buffer, which stays empty because the runtime client never enables
+Runtime; use the lane commands instead.
 
 Each attached lane also has a detached CDP observer. `web-plane lane <lane>
 netlog --failed` shows HTTP failures and `Network.loadingFailed.errorText`;

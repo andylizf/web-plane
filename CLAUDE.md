@@ -27,7 +27,9 @@ Playwright patch and dylib.
 `web-plane install` requires all web-plane browser sessions to be closed. It
 rebuilds the small generated runtime from the checked-in lockfile every time,
 then writes `~/.web-plane/runtime-version`. It leaves profiles and configuration
-alone. Follow an upgrade with `web-plane doctor`.
+alone. Follow an upgrade with `web-plane doctor`. Close all web-plane sessions
+before replacing the global package, not only before `install`: a package that
+bumps `RUNTIME_VERSION` cannot drive lanes on the old runtime.
 
 For an exact production revision:
 
@@ -81,8 +83,11 @@ runtime from pristine locked dependencies.
 ## No Runtime domain in iframes or workers
 
 Nothing web-plane runs may enable the CDP Runtime domain in an out-of-process
-iframe or a worker: hCaptcha's `hsw.js` detects it from its iframe and the
-check fails. Playwright is patched (`child-target-runtime-crPage.patch`), the
+iframe or a worker unless the caller explicitly evaluates in that frame or
+worker (a Playwright `evaluate` through `run-code`, `lane eval --all-frames`):
+hCaptcha's `hsw.js` detects it from its iframe and the check fails. Playwright is patched (`child-target-runtime-*.patch`: utility
+worlds come from `Page.createIsolatedWorld`, and an iframe's main world or a
+worker enables Runtime only when something evaluates in it), the
 agent-browser client is rewritten at install (`withoutRuntimeEnable` in
 `lib/agent-browser.js`), the lane monitor enables it on the lane's top page
 only, and per-command DOM probes use an isolated world.

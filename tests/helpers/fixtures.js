@@ -1,6 +1,6 @@
 import { execFileSync, execSync } from 'child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, cpSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { PATCH_MARKERS, RUNTIME_VERSION } from '../../lib/config.js';
 import { packagedAgentBrowserClient, withoutRuntimeEnable } from '../../lib/agent-browser.js';
 
@@ -120,6 +120,14 @@ export function makeRuntime(home, opts = {}) {
       join(pwServer, 'chromium', 'chromiumSwitches.js'),
       `// ${MARKERS.chromiumSwitches}\nmodule.exports = {};\n`
     );
+  }
+  // Files no breakage option names get their markers unconditionally.
+  const named = ['browserType.js', 'crBrowser.js', 'chromium.js', 'crPage.js', 'chromiumSwitches.js', 'processLauncher.js'];
+  for (const { file, marker } of PATCH_MARKERS) {
+    if (named.some((name) => file.endsWith(`/${name}`))) continue;
+    const path = join(runtime, 'playwright-cli', file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `// ${marker}\nmodule.exports = {};\n`);
   }
   if (processLauncherFile) {
     mkdirSync(join(pwServer, 'utils'), { recursive: true });
