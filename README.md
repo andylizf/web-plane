@@ -419,6 +419,25 @@ forwarder such as `ssh -D`. Loopback addresses bypass the proxy, as in any
 Chrome. WebRTC is not covered by `--proxy-server`: a page can still learn the
 machine's local and direct addresses through it.
 
+A profile can also trust one extra TLS key, for a local helper serving HTTPS
+with a certificate from a private CA, without installing that CA anywhere:
+
+```bash
+openssl s_client -connect 127.0.0.1:<port> </dev/null 2>/dev/null \
+  | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der \
+  | openssl dgst -sha256 -binary | base64                         # the key's SPKI hash
+web-plane -s=helper trust-key add <base64-sha256>
+web-plane -s=helper trust-key                                     # show; `trust-key clear` removes them
+```
+
+web-plane passes the stored keys to that profile's Chrome as one
+`--ignore-certificate-errors-spki-list`, which Chrome honours only with a custom
+`--user-data-dir` (every web-plane profile has one). The switch trusts that key
+**for any host** the profile visits, not only the helper's address, so put it on
+a dedicated profile, never the main login profile. Like the proxy, `add` and
+`clear` need an explicit `-s` and are refused while the profile's browser runs;
+other profiles keep launching from the shared config, unchanged.
+
 A managed Workspace sign-in can make Chrome create another inner profile inside
 one `-s` user-data directory. Every managed launch explicitly selects `Default`;
 `web-plane profiles` marks the remaining on-disk split as `SPLIT`, and `doctor`
