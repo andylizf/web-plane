@@ -14,7 +14,7 @@ const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8
 const rawArgs = process.argv.slice(2);
 
 // Our custom commands (not proxied to playwright-cli)
-const CUSTOM_COMMANDS = new Set(['install', 'doctor', 'show', 'hide', 'toggle', 'wait-hidden', 'status', 'close', 'cdp', 'attach', 'lane', 'profiles', 'proxy', 'panel', 'ui', 'agent-browser']);
+const CUSTOM_COMMANDS = new Set(['install', 'doctor', 'show', 'hide', 'toggle', 'wait-hidden', 'status', 'close', 'cdp', 'attach', 'lane', 'profiles', 'proxy', 'trust-key', 'panel', 'ui', 'agent-browser']);
 
 // Commands playwright-cli answers about *itself*. Proxying them succeeds and
 // prints something authoritative-looking that has nothing to do with web-plane:
@@ -104,6 +104,15 @@ Profiles (login identities):
                           credentials: use a local forwarder (ssh -D). Refused
                           while the profile's browser runs
   proxy clear             Launch this profile's browser directly again
+
+  trust-key               Show the extra TLS keys this profile trusts
+  trust-key add <base64-sha256>
+                          Accept certificate chains containing this public key
+                          (base64 SHA-256 of its SPKI), for any host, in this
+                          profile only; no CA is installed. Use a dedicated
+                          profile, never the main login one. Refused while the
+                          profile's browser runs
+  trust-key clear         Trust no extra keys again
 
 Window management:
   show                    Make browser window visible
@@ -277,6 +286,24 @@ if (command === 'install') {
   let status;
   try {
     status = profileProxyCommand(session, explicit, args, running);
+  } finally {
+    releaseLock?.();
+  }
+  process.exit(status);
+} else if (command === 'trust-key') {
+  const { profileTrustKeyCommand } = await import('../lib/profiles.js');
+  const { findChrome } = await import('../lib/procs.js');
+  const { acquireProfileCommandLock } = await import('../lib/profile-command-lock.js');
+  const explicit = parseSessionFlag(rawArgs);
+  const session = explicit || 'default';
+  const args = stripSessionFlag(commandArgs);
+  // Changing the keys takes the profile lock so no launch reads them halfway.
+  const releaseLock = args.length ? await acquireProfileCommandLock(session) : null;
+  let running = null;
+  try { running = findChrome(session); } catch {}
+  let status;
+  try {
+    status = profileTrustKeyCommand(session, explicit, args, running);
   } finally {
     releaseLock?.();
   }
