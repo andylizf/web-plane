@@ -245,13 +245,31 @@ test('reapDisconnectedDaemon skips reaping if a replacement monitor or re-attach
 
   assert.deepEqual(calls, []);
 
-  const r5 = await reapDisconnectedDaemon(base, {
-    acquireLock: async () => unlocked(),
-    monitorAlive: () => false,
-    getLaneState: () => ({ port: 9222, targetId: 'T1' }),
-    stopDaemon: async (lane) => { calls.push(lane); return { stopped: true, reason: 'stopped', pid: 42 }; },
-  });
+  const r5 = await reapDisconnectedDaemon(
+    { ...base, expectedPid: 42 },
+    {
+      acquireLock: async () => unlocked(),
+      monitorAlive: () => false,
+      getLaneState: () => ({ port: 9222, targetId: 'T1' }),
+      stopDaemon: async (lane, opts) => {
+        calls.push({ lane, opts });
+        return { stopped: true, reason: 'stopped', pid: 42 };
+      },
+    }
+  );
   assert.equal(r5.skipped, false);
   assert.equal(r5.stopped, true);
-  assert.deepEqual(calls, ['demo']);
+  assert.deepEqual(calls, [{ lane: 'demo', opts: { expectedPid: 42 } }]);
+});
+
+test('stopAgentBrowserDaemon with expectedPid refuses to touch a daemon started by another profile', async () => {
+  const paths = writeSidecars('cross-profile-lane', process.pid);
+  const result = await stopAgentBrowserDaemon('cross-profile-lane', { expectedPid: 111 });
+  assert.equal(result.stopped, false);
+  assert.equal(result.reason, 'pid-changed');
+  assert.equal(result.pid, process.pid);
+  assert.equal(result.expectedPid, 111);
+  assert.equal(existsSync(paths.pid), true);
+  assert.equal(existsSync(paths.sock), true);
+  assert.equal(existsSync(paths.target), true);
 });
