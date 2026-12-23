@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -15,6 +15,7 @@ import {
   stopAgentBrowserDaemon,
   withoutRuntimeEnable,
 } from '../../lib/agent-browser.js';
+import { reapDisconnectedDaemon } from '../../lib/lane-monitor.js';
 import { makeTmpDir, removeTmpDir } from '../helpers/tmpdir.js';
 
 test('a bounded subprocess timeout becomes a named non-zero result', () => {
@@ -157,4 +158,100 @@ test('an unsafe lane name reaps nothing', async () => {
   const result = await stopAgentBrowserDaemon('../escape');
   assert.equal(result.stopped, false);
   assert.equal(result.reason, 'unsafe-session-name');
+});
+
+test('stopAgentBrowserDaemon keeps sidecars if a new daemon replaces the pid during exit wait', async () => {
+  const binDir = makeTmpDir('fake-daemon-bin');
+  const fakeBin = join(binDir, 'agent-browser');
+  const paths = agentBrowserSidecarPaths('replaced-daemon-lane');
+  symlinkSync(process.execPath, fakeBin);
+  const savedBin = process.env.WEB_PLANE_TEST_AGENT_BROWSER_BIN;
+  process.env.WEB_PLANE_TEST_AGENT_BROWSER_BIN = fakeBin;
+  const { spawn } = await import('node:child_process');
+  const child = spawn(
+    fakeBin,
+    [
+      '-e',
+      "const fs = require('node:fs');"
+        + "process.on('SIGTERM', () => { fs.writeFileSync(process.argv[1], '999999\\n'); process.exit(0); });"
+        + "fs.writeFileSync(process.argv[2], 'ready');"
+        + "setInterval(() => {}, 1000);",
+      paths.pid,
+      join(binDir, 'ready'),
+    ],
+    { stdio: 'ignore' }
+  );
+  try {
+    const deadline = Date.now() + 2_000;
+    while (!existsSync(join(binDir, 'ready')) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    writeSidecars('replaced-daemon-lane', child.pid);
+    const result = await stopAgentBrowserDaemon('replaced-daemon-lane', { timeoutMs: 2_000 });
+    assert.equal(result.stopped, true);
+    assert.equal(result.reason, 'replaced');
+    assert.equal(result.replacementPid, 999999);
+    assert.equal(existsSync(paths.pid), true);
+    assert.equal(existsSync(paths.sock), true);
+    assert.equal(existsSync(paths.target), true);
+  } finally {
+    try { process.kill(child.pid, 'SIGKILL'); } catch {}
+    if (savedBin === undefined) delete process.env.WEB_PLANE_TEST_AGENT_BROWSER_BIN;
+    else process.env.WEB_PLANE_TEST_AGENT_BROWSER_BIN = savedBin;
+    removeTmpDir(binDir);
+  }
+});
+
+test('reapDisconnectedDaemon skips reaping if a replacement monitor or re-attach owns the lane', async () => {
+  const calls = [];
+  const base = { lane: 'demo', session: 'default', port: 9222, targetId: 'T1' };
+  const unlocked = () => () => {};
+
+  const r1 = await reapDisconnectedDaemon(base, {
+    acquireLock: async () => unlocked(),
+    monitorAlive: () => true,
+    getLaneState: () => ({ port: 9222, targetId: 'T1' }),
+    stopDaemon: async (lane) => { calls.push(lane); return { stopped: true }; },
+  });
+  assert.equal(r1.skipped, true);
+  assert.equal(r1.reason, 'replaced-by-monitor');
+
+  const r2 = await reapDisconnectedDaemon(base, {
+    acquireLock: async () => unlocked(),
+    monitorAlive: () => false,
+    getLaneState: () => ({ port: 9222, targetId: 'T2' }),
+    stopDaemon: async (lane) => { calls.push(lane); return { stopped: true }; },
+  });
+  assert.equal(r2.skipped, true);
+  assert.equal(r2.reason, 'lane-reattached');
+
+  const r3 = await reapDisconnectedDaemon(base, {
+    acquireLock: async () => unlocked(),
+    monitorAlive: () => false,
+    getLaneState: () => null,
+    stopDaemon: async (lane) => { calls.push(lane); return { stopped: true }; },
+  });
+  assert.equal(r3.skipped, true);
+  assert.equal(r3.reason, 'lane-forgotten');
+
+  const r4 = await reapDisconnectedDaemon(base, {
+    acquireLock: async () => { const e = new Error('busy'); e.code = 'LANE_BUSY'; throw e; },
+    monitorAlive: () => false,
+    getLaneState: () => ({ port: 9222, targetId: 'T1' }),
+    stopDaemon: async (lane) => { calls.push(lane); return { stopped: true }; },
+  });
+  assert.equal(r4.skipped, true);
+  assert.equal(r4.reason, 'profile-busy');
+
+  assert.deepEqual(calls, []);
+
+  const r5 = await reapDisconnectedDaemon(base, {
+    acquireLock: async () => unlocked(),
+    monitorAlive: () => false,
+    getLaneState: () => ({ port: 9222, targetId: 'T1' }),
+    stopDaemon: async (lane) => { calls.push(lane); return { stopped: true, reason: 'stopped', pid: 42 }; },
+  });
+  assert.equal(r5.skipped, false);
+  assert.equal(r5.stopped, true);
+  assert.deepEqual(calls, ['demo']);
 });
